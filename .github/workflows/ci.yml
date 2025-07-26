@@ -1,0 +1,156 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-services:
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgis/postgis:15-3.3
+        env:
+          POSTGRES_PASSWORD: postgres123
+          POSTGRES_DB: geo_attendance_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+        cache: 'npm'
+        cache-dependency-path: |
+          services/auth-service/package-lock.json
+          services/geofence-service/package-lock.json
+          clients/web-admin/package-lock.json
+    
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Install Auth Service Dependencies
+      working-directory: services/auth-service
+      run: npm ci
+    
+    - name: Install Geofence Service Dependencies
+      working-directory: services/geofence-service
+      run: npm ci
+    
+    - name: Install Face Service Dependencies
+      working-directory: services/face-service
+      run: pip install -r requirements.txt
+    
+    - name: Install Web Admin Dependencies
+      working-directory: clients/web-admin
+      run: npm ci
+    
+    - name: Run Database Migrations
+      run: |
+        PGPASSWORD=postgres123 psql -h localhost -U postgres -d geo_attendance_test -f database/init/01-enable-postgis.sql
+        PGPASSWORD=postgres123 psql -h localhost -U postgres -d geo_attendance_test -f database/migrations/001_initial_schema.sql
+    
+    - name: Run Auth Service Tests
+      working-directory: services/auth-service
+      run: npm test
+      env:
+        NODE_ENV: test
+        DB_HOST: localhost
+        DB_PORT: 5432
+        DB_NAME: geo_attendance_test
+        DB_USER: postgres
+        DB_PASSWORD: postgres123
+        REDIS_HOST: localhost
+        REDIS_PORT: 6379
+        JWT_SECRET: test-secret
+    
+    - name: Run Geofence Service Tests
+      working-directory: services/geofence-service
+      run: npm test
+      env:
+        NODE_ENV: test
+        DB_HOST: localhost
+        DB_PORT: 5432
+        DB_NAME: geo_attendance_test
+        DB_USER: postgres
+        DB_PASSWORD: postgres123
+    
+    - name: Run Face Service Tests
+      working-directory: services/face-service
+      run: pytest
+    
+    - name: Build Web Admin
+      working-directory: clients/web-admin
+      run: npm run build
+    
+    - name: Run Web Admin Tests
+      working-directory: clients/web-admin
+      run: npm test -- --coverage --watchAll=false
+
+  build-and-push:
+    needs: test-services
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v2
+    
+    - name: Login to Docker Hub
+      uses: docker/login-action@v2
+      with:
+        username: ${{ secrets.DOCKER_USERNAME }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+    
+    - name: Build and push Auth Service
+      uses: docker/build-push-action@v4
+      with:
+        context: ./services/auth-service
+        push: true
+        tags: geoattendance/auth-service:latest
+    
+    - name: Build and push Geofence Service
+      uses: docker/build-push-action@v4
+      with:
+        context: ./services/geofence-service
+        push: true
+        tags: geoattendance/geofence-service:latest
+    
+    - name: Build and push Face Service
+      uses: docker/build-push-action@v4
+      with:
+        context: ./services/face-service
+        push: true
+        tags: geoattendance/face-service:latest
+    
+    - name: Build and push Web Admin
+      uses: docker/build-push-action@v4
+      with:
+        context: ./clients/web-admin
+        push: true
+        tags: geoattendance/web-admin:latest

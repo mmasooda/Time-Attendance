@@ -1,0 +1,158 @@
+version: '3.8'
+
+services:
+  # PostgreSQL with PostGIS extension
+  postgres:
+    image: postgis/postgis:15-3.3
+    container_name: geo-attendance-postgres
+    environment:
+      POSTGRES_DB: geo_attendance
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d
+    networks:
+      - geo-attendance-network
+
+  # Redis for caching and session storage
+  redis:
+    image: redis:7-alpine
+    container_name: geo-attendance-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - geo-attendance-network
+
+  # MinIO for S3-compatible object storage
+  minio:
+    image: minio/minio:latest
+    container_name: geo-attendance-minio
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    networks:
+      - geo-attendance-network
+
+  # Directus CMS
+  directus:
+    image: directus/directus:10.8
+    container_name: geo-attendance-directus
+    environment:
+      KEY: 255d861b-5ea1-5996-9aa3-922530ec40b1
+      SECRET: 6116487b-cda1-52c2-b5b5-c8022c45e263
+      DB_CLIENT: pg
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: geo_attendance
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+      ADMIN_EMAIL: admin@geoattendance.com
+      ADMIN_PASSWORD: admin123
+      STORAGE_LOCATIONS: s3
+      STORAGE_S3_DRIVER: s3
+      STORAGE_S3_KEY: minioadmin
+      STORAGE_S3_SECRET: minioadmin123
+      STORAGE_S3_BUCKET: geo-attendance-files
+      STORAGE_S3_ENDPOINT: http://minio:9000
+      STORAGE_S3_REGION: us-east-1
+      STORAGE_S3_FORCE_PATH_STYLE: true
+      CORS_ENABLED: true
+      CORS_ORIGIN: true
+    ports:
+      - "8055:8055"
+    depends_on:
+      - postgres
+      - redis
+      - minio
+    networks:
+      - geo-attendance-network
+
+  # Auth Service
+  auth-service:
+    build: ./services/auth-service
+    container_name: geo-attendance-auth
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=geo_attendance
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres123
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=your-super-secret-jwt-key-change-in-production
+      - FACE_SERVICE_URL=http://geo-attendance-face:3003
+    ports:
+      - "3001:3001"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - geo-attendance-network
+
+  # Geofence Service
+  geofence-service:
+    build: ./services/geofence-service
+    container_name: geo-attendance-geofence
+    environment:
+      - NODE_ENV=development
+      - PORT=3002
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=geo_attendance
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres123
+    ports:
+      - "3002:3002"
+    depends_on:
+      - postgres
+    networks:
+      - geo-attendance-network
+
+  # Face Recognition Service
+  face-service:
+    build: ./services/face-service
+    container_name: geo-attendance-face
+    environment:
+      - FACE_RECOGNITION_THRESHOLD=0.6
+      - MAX_FACE_EMBEDDINGS_PER_USER=5
+    ports:
+      - "3003:3003"
+    networks:
+      - geo-attendance-network
+
+  # Web Admin Portal
+  web-admin:
+    build: ./clients/web-admin
+    container_name: geo-attendance-web
+    environment:
+      - REACT_APP_API_BASE_URL=http://192.168.100.82:3001
+    ports:
+      - "3000:3000"
+    depends_on:
+      - auth-service
+      - geofence-service
+    networks:
+      - geo-attendance-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+
+networks:
+  geo-attendance-network:
+    driver: bridge
