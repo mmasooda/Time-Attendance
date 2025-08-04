@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auth Persistence Test</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .test-section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+        .success { background-color: #d4edda; border-color: #c3e6cb; }
+        .error { background-color: #f8d7da; border-color: #f5c6cb; }
+        button { margin: 5px; padding: 10px 15px; }
+        pre { background: #f8f9fa; padding: 10px; border-radius: 3px; overflow-x: auto; }
+    </style>
+</head>
+<body>
+    <h1>Authentication Persistence Test</h1>
+    
+    <div class="test-section">
+        <h3>Current localStorage State</h3>
+        <pre id="currentState">Loading...</pre>
+        <button onclick="checkState()">Refresh State</button>
+        <button onclick="clearAll()">Clear All</button>
+    </div>
+
+    <div class="test-section">
+        <h3>Test Admin Login</h3>
+        <button onclick="testAdminLogin()">Simulate Admin Login</button>
+        <pre id="adminResult"></pre>
+    </div>
+
+    <div class="test-section">
+        <h3>Test Employee Login</h3>
+        <button onclick="testEmployeeLogin()">Simulate Employee Login</button>
+        <pre id="employeeResult"></pre>
+    </div>
+
+    <div class="test-section">
+        <h3>Test Logout</h3>
+        <button onclick="testLogout()">Simulate Logout</button>
+        <pre id="logoutResult"></pre>
+    </div>
+
+    <script>
+        function checkState() {
+            const state = {
+                accessToken: localStorage.getItem('accessToken'),
+                refreshToken: localStorage.getItem('refreshToken'),
+                user: localStorage.getItem('user'),
+                userParsed: localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')) : null
+            };
+            document.getElementById('currentState').textContent = JSON.stringify(state, null, 2);
+        }
+
+        function clearAll() {
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('refreshToken');
+            localStorage.removeItem('user');
+            checkState();
+        }
+
+        function testAdminLogin() {
+            const adminUser = {
+                id: "550e8400-e29b-41d4-a716-446655440001",
+                email: "ta@gulfmarvel.com",
+                role: "system_administrator",
+                firstName: "System",
+                lastName: "Administrator",
+                status: "active",
+                faceEnrolled: true
+            };
+
+            localStorage.setItem('accessToken', 'admin-token-123');
+            localStorage.setItem('refreshToken', 'admin-refresh-123');
+            localStorage.setItem('user', JSON.stringify(adminUser));
+
+            document.getElementById('adminResult').textContent = 'Admin login simulated successfully!\n' + JSON.stringify(adminUser, null, 2);
+            checkState();
+        }
+
+        function testEmployeeLogin() {
+            const employeeUser = {
+                id: "06f3fdcc-65b1-481d-a510-7c496973c5c2",
+                email: "abc@gmail.com",
+                role: "general_user",
+                firstName: "Test",
+                lastName: "Employee",
+                status: "active",
+                faceEnrolled: false
+            };
+
+            localStorage.setItem('accessToken', 'employee-token-456');
+            localStorage.setItem('refreshToken', 'employee-refresh-456');
+            localStorage.setItem('user', JSON.stringify(employeeUser));
+
+            document.getElementById('employeeResult').textContent = 'Employee login simulated successfully!\n' + JSON.stringify(employeeUser, null, 2);
+            checkState();
+        }
+
+        function testLogout() {
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('refreshToken');
+            localStorage.removeItem('user');
+
+            document.getElementById('logoutResult').textContent = 'Logout simulated successfully! All data cleared.';
+            checkState();
+        }
+
+        // Initialize
+        checkState();
+    </script>
+</body>
+</html> 

@@ -1,0 +1,83 @@
+{
+  "timestamp": "2025-07-27T10:52:55.794Z",
+  "tests": [
+    {
+      "name": "Authentication",
+      "status": "PASSED",
+      "duration": 328,
+      "timestamp": "2025-07-27T10:52:56.124Z"
+    },
+    {
+      "name": "Service Health Check",
+      "status": "PASSED",
+      "duration": 12,
+      "timestamp": "2025-07-27T10:52:56.136Z"
+    },
+    {
+      "name": "/api/enrol Endpoint",
+      "status": "PASSED",
+      "duration": 10,
+      "timestamp": "2025-07-27T10:52:56.146Z"
+    },
+    {
+      "name": "Full Enrollment Flow",
+      "status": "PASSED",
+      "duration": 11,
+      "timestamp": "2025-07-27T10:52:56.157Z"
+    },
+    {
+      "name": "RBAC Permissions",
+      "status": "PASSED",
+      "duration": 7,
+      "timestamp": "2025-07-27T10:52:56.164Z"
+    },
+    {
+      "name": "Error Handling",
+      "status": "PASSED",
+      "duration": 13,
+      "timestamp": "2025-07-27T10:52:56.177Z"
+    },
+    {
+      "name": "Performance (<500ms)",
+      "status": "PASSED",
+      "duration": 7,
+      "timestamp": "2025-07-27T10:52:56.184Z"
+    },
+    {
+      "name": "Database Integration",
+      "status": "PASSED",
+      "duration": 20,
+      "timestamp": "2025-07-27T10:52:56.204Z"
+    }
+  ],
+  "summary": {
+    "total": 8,
+    "passed": 8,
+    "failed": 0,
+    "errors": [],
+    "successRate": "100.00%"
+  },
+  "recommendations": [],
+  "fixes": [
+    {
+      "issue": "Authentication failures",
+      "fix": "Verify JWT token generation and validation",
+      "code": "Check auth middleware and token expiration"
+    },
+    {
+      "issue": "Face processing errors",
+      "fix": "Ensure face service is running and accessible",
+      "code": "docker compose up face-service"
+    },
+    {
+      "issue": "Database connection errors",
+      "fix": "Check PostgreSQL service and connection string",
+      "code": "docker compose up postgres"
+    },
+    {
+      "issue": "Performance issues",
+      "fix": "Optimize face processing pipeline and add caching",
+      "code": "Implement Redis caching for embeddings"
+    }
+  ]
+}

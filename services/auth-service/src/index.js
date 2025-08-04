@@ -33,6 +33,48 @@ app.use(limiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
+// Root route - API documentation
+app.get('/', (req, res) => {
+  res.json({
+    service: 'Geo Attendance Auth Service',
+    version: '1.0.0',
+    status: 'running',
+    timestamp: new Date().toISOString(),
+    endpoints: {
+      health: 'GET /health',
+      authentication: {
+        login: 'POST /auth/login',
+        logout: 'POST /auth/logout',
+        refresh: 'POST /auth/refresh',
+        profile: 'GET /auth/profile'
+      },
+      registration: {
+        request: 'POST /registration/request',
+        pending: 'GET /registration/pending',
+        authorize: 'POST /registration/authorize'
+      },
+      employees: {
+        enroll: 'POST /api/employees/enroll',
+        list: 'GET /api/employees',
+        enrolled: 'GET /api/employees/enrolled',
+        update: 'PATCH /api/employees/:id',
+        reEnroll: 'POST /api/employees/:id/re-enroll',
+        faceEnroll: 'POST /api/employees/:id/face-enroll'
+      },
+      face_processing: {
+        enrol: 'POST /api/enrol'
+      },
+      enrollment: {
+        start: 'POST /enrollment/start',
+        authorize: 'POST /enrollment/authorize',
+        complete: 'POST /enrollment/complete',
+        status: 'GET /enrollment/status'
+      }
+    },
+    documentation: 'Visit the endpoints above for API functionality'
+  });
+});
+
 // Health check
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'auth-service', timestamp: new Date().toISOString() });

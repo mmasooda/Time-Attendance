@@ -7,7 +7,7 @@
   - Create basic project structure with separate directories for services
   - _Requirements: 8.3, 8.4, 8.5_
 
-- [ ] 2. Configure database schema and PostGIS extensions
+- [x] 2. Configure database schema and PostGIS extensions
   - Write SQL migration scripts to create PostGIS extension and spatial reference systems
   - Implement database schema with all tables (employees, projects, offices, assignments, attendance_records)
   - Create PostGIS geometry columns for geofence storage (POLYGON for projects, POINT for offices)
@@ -121,6 +121,18 @@
   - Write integration tests for edit workflow and face re-enrollment process
   - _Requirements: 14.1, 14.2, 14.3, 14.4, 14.5_
 
+- [x] 10.3. Add employee enrollment button to main employee list
+  - Add "Enroll Employee" button next to each employee row in the main employee table
+  - Show button only to users with Manager or Administrator roles (RBAC enforcement)
+  - Display "Enrolled" status with green check icon if employee has face_embeddings
+  - Display "Enroll Employee" button if face_embeddings array is empty or null
+  - Open FaceEnrollmentFlow modal when button is clicked
+  - Integrate with existing POST /enrol API to generate and store 128-D face embeddings
+  - Handle webcam access errors gracefully with user-friendly prompts
+  - Update employee list after successful enrollment to show new status
+  - Style button consistently with Material UI design system
+  - _Requirements: 11.1, 11.2, 11.3, 12.1, 13.1_
+
 - [x] 11. Build Android mobile application
   - Create Android project with Kotlin and set up Room database for offline storage
   - Implement authentication screens with JWT token storage and refresh
@@ -153,6 +165,18 @@
   - Add rollback mechanism for failed enrollments to prevent partial data
   - Write integration tests for complete enrollment workflow
   - _Requirements: 11.5, 12.3, 12.4_
+
+- [ ] 10.3. Add employee enrollment button to main employee list
+  - Add "Enroll Employee" button next to each employee row in the main employee table
+  - Show button only to users with Manager or Administrator roles (RBAC enforcement)
+  - Display "Enrolled" status with green check icon if employee has face_embeddings
+  - Display "Enroll Employee" button if face_embeddings array is empty or null
+  - Open FaceEnrollmentFlow modal when button is clicked
+  - Integrate with existing POST /enrol API to generate and store 128-D face embeddings
+  - Handle webcam access errors gracefully with user-friendly prompts
+  - Update employee list after successful enrollment to show new status
+  - Style button consistently with Material UI design system
+  - _Requirements: 11.1, 11.2, 11.3, 12.1, 13.1_
 
 - [ ] 12. Implement face recognition web client
   - Integrate face-api.js library for browser-based face detection and recognition

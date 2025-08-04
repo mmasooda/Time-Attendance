@@ -16,8 +16,8 @@ CREATE TABLE users (
     first_name VARCHAR(100) NOT NULL,
     last_name VARCHAR(100) NOT NULL,
     email VARCHAR(255) UNIQUE NOT NULL,
-    phone VARCHAR(20) NOT NULL,
-    status user_status DEFAULT 'unregistered',
+    phone VARCHAR(20), -- Changed from NOT NULL to allow NULL
+    status user_status DEFAULT 'active', -- Changed from 'unregistered' to 'active'
     role user_role DEFAULT 'general_user',
     attachment_type attachment_type,
     attachment_id UUID, -- References either office_id or project_id
@@ -33,8 +33,23 @@ CREATE TABLE users (
     authorized_at TIMESTAMP,
     last_login TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
+    updated_at TIMESTAMP DEFAULT NOW(),
+    face_images JSONB, -- Additional field for face images storage
+    enrollment_date TIMESTAMP DEFAULT NOW(), -- Additional field for enrollment date
+    latitude DOUBLE PRECISION, -- Additional field for user location
+    longitude DOUBLE PRECISION -- Additional field for user location
 );
+
+-- Add constraints for users table
+ALTER TABLE users ADD CONSTRAINT valid_email CHECK (email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
+ALTER TABLE users ADD CONSTRAINT valid_face_embeddings CHECK (face_embeddings IS NULL OR (jsonb_typeof(face_embeddings) = 'array' AND jsonb_array_length(face_embeddings) > 0));
+ALTER TABLE users ADD CONSTRAINT valid_password_hash CHECK (password_hash IS NULL OR length(password_hash) >= 60);
+ALTER TABLE users ADD CONSTRAINT users_email_key UNIQUE (email);
+ALTER TABLE users ADD CONSTRAINT users_employee_code_key UNIQUE (employee_code);
+
+-- Add foreign key constraints for users table
+ALTER TABLE users ADD CONSTRAINT users_authorized_by_fkey FOREIGN KEY (authorized_by) REFERENCES users(id);
+ALTER TABLE users ADD CONSTRAINT users_manager_id_fkey FOREIGN KEY (manager_id) REFERENCES users(id);
 
 -- Projects table with geofence
 CREATE TABLE projects (
@@ -169,6 +184,10 @@ CREATE INDEX idx_users_email ON users(email);
 CREATE INDEX idx_users_code ON users(employee_code);
 CREATE INDEX idx_users_status ON users(status);
 CREATE INDEX idx_users_role ON users(role);
+CREATE INDEX idx_users_status_role ON users(status, role);
+CREATE INDEX idx_users_face_enrolled ON users(face_enrolled);
+CREATE INDEX idx_users_enrollment_date ON users(enrollment_date);
+CREATE INDEX idx_users_face_embeddings ON users USING GIN(face_embeddings);
 CREATE INDEX idx_user_assignments_user ON user_assignments(user_id);
 CREATE INDEX idx_user_assignments_dates ON user_assignments(start_date, end_date);
 CREATE INDEX idx_attendance_user_date ON attendance_records(user_id, DATE(timestamp_in));

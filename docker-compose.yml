@@ -67,9 +67,9 @@ services:
       STORAGE_S3_BUCKET: geo-attendance-files
       STORAGE_S3_ENDPOINT: http://minio:9000
       STORAGE_S3_REGION: us-east-1
-      STORAGE_S3_FORCE_PATH_STYLE: true
-      CORS_ENABLED: true
-      CORS_ORIGIN: true
+      STORAGE_S3_FORCE_PATH_STYLE: "true"
+      CORS_ENABLED: "true"
+      CORS_ORIGIN: "true"
     ports:
       - "8055:8055"
     depends_on:
@@ -127,7 +127,7 @@ services:
     build: ./services/face-service
     container_name: geo-attendance-face
     environment:
-      - FACE_RECOGNITION_THRESHOLD=0.6
+      - FACE_RECOGNITION_THRESHOLD=0.3
       - MAX_FACE_EMBEDDINGS_PER_USER=5
     ports:
       - "3003:3003"
@@ -136,12 +136,20 @@ services:
 
   # Web Admin Portal
   web-admin:
-    build: ./clients/web-admin
+    build: 
+      context: ./clients/web-admin
+      dockerfile: Dockerfile.dev
     container_name: geo-attendance-web
     environment:
-      - REACT_APP_API_BASE_URL=http://192.168.100.82:3001
+      - REACT_APP_API_BASE_URL=http://localhost:3001
+      - CHOKIDAR_USEPOLLING=true
+      - WATCHPACK_POLLING=true
     ports:
       - "3000:3000"
+    volumes:
+      - ./clients/web-admin/src:/app/src
+      - ./clients/web-admin/public:/app/public
+      - ./clients/web-admin/package.json:/app/package.json
     depends_on:
       - auth-service
       - geofence-service

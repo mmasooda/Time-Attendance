@@ -1,727 +1,664 @@
 package com.geoattendance
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Bundle
-import android.util.Log
+import android.os.Looper
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
-import com.geoattendance.data.model.Employee
-import com.geoattendance.ui.AttendanceActivity
-import com.geoattendance.ui.LoginActivity
-import com.geoattendance.ui.RoleBasedLoginActivity
-import com.geoattendance.ui.EnhancedEnrollmentActivity
-import com.geoattendance.ui.SettingsActivity
-import com.geoattendance.ui.theme.GeoAttendanceTheme
-import com.geoattendance.utils.LocationHelper
-import com.geoattendance.viewmodel.AuthViewModel
-import com.geoattendance.viewmodel.AuthViewModelFactory
-import com.geoattendance.viewmodel.EmployeeViewModel
-import com.geoattendance.viewmodel.EmployeeViewModelFactory
+import androidx.core.app.ActivityCompat
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.geoattendance.repository.AuthRepository
+import com.geoattendance.screens.*
+import com.geoattendance.screens.LocationAnalysisScreen
 import com.google.android.gms.location.*
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+
+object AttendanceDataManager {
+    private val _attendanceRecords = mutableStateListOf<AttendanceRecord>()
+    val attendanceRecords: List<AttendanceRecord> get() = _attendanceRecords.toList()
+    
+    // Shared verification status
+    private val _isVerified = mutableStateOf(false)
+    val isVerified: Boolean get() = _isVerified.value
+    
+    fun addAttendanceRecord(record: AttendanceRecord) {
+        _attendanceRecords.add(0, record) // Add to beginning
+    }
+    
+    fun clearRecords() {
+        _attendanceRecords.clear()
+    }
+    
+    fun getRecords(): List<AttendanceRecord> {
+        return _attendanceRecords.toList()
+    }
+    
+    fun updateLastRecord(checkOutTime: String) {
+        if (_attendanceRecords.isNotEmpty()) {
+            val lastRecord = _attendanceRecords.first()
+            val updatedRecord = AttendanceRecord(
+                employeeCode = lastRecord.employeeCode,
+                employeeName = lastRecord.employeeName,
+                location = lastRecord.location,
+                checkInTime = lastRecord.checkInTime,
+                checkOutTime = checkOutTime,
+                status = lastRecord.status,
+                verificationMethod = lastRecord.verificationMethod,
+                faceConfidence = lastRecord.faceConfidence
+            )
+            _attendanceRecords[0] = updatedRecord
+        }
+    }
+    
+    fun setVerificationStatus(verified: Boolean) {
+        _isVerified.value = verified
+    }
+}
 
 class MainActivity : ComponentActivity() {
     
-    private val authViewModel: AuthViewModel by viewModels {
-        AuthViewModelFactory((application as GeoAttendanceApplication).authRepository)
-    }
-    
-    private val employeeViewModel: EmployeeViewModel by viewModels {
-        EmployeeViewModelFactory((application as GeoAttendanceApplication).authRepository)
-    }
-    
-    private lateinit var locationHelper: LocationHelper
     private lateinit var fusedLocationClient: FusedLocationProviderClient
-    
-    private var currentLocation by mutableStateOf<Location?>(null)
-    private var locationStatus by mutableStateOf("Checking location...")
-    private var isLocationValid by mutableStateOf(false)
-    private var userRole by mutableStateOf("Employee")
-    private var isAuthenticated by mutableStateOf(false)
-    
-    private val locationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val fineLocationGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] ?: false
-        val coarseLocationGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] ?: false
-        
-        if (fineLocationGranted || coarseLocationGranted) {
-            getCurrentLocation()
-        } else {
-            locationStatus = "Location permission denied"
-            isLocationValid = false
-        }
-    }
+    private lateinit var locationCallback: LocationCallback
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        locationHelper = LocationHelper(this)
+        // Initialize location services
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         
-        // Get user role and authentication status from intent
-        userRole = intent.getStringExtra("USER_ROLE") ?: "Employee"
-        isAuthenticated = intent.getBooleanExtra("IS_AUTHENTICATED", false)
-        
-        // If not authenticated, redirect to role-based login
-        if (!isAuthenticated) {
-            startActivity(Intent(this, RoleBasedLoginActivity::class.java))
-            finish()
-            return
-        }
-        
-        // Request location permissions
-        requestLocationPermissions()
-        
+        val userRole = intent.getStringExtra("user_role") ?: "Employee"
         setContent {
-            GeoAttendanceTheme {
+            MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    MainScreen(
-                        authViewModel = authViewModel,
-                        userRole = userRole,
-                        locationStatus = locationStatus,
-                        isLocationValid = isLocationValid,
-                        onNavigateToLogin = {
-                            startActivity(Intent(this@MainActivity, RoleBasedLoginActivity::class.java))
-                            finish()
-                        },
-                        onNavigateToAttendance = {
-                            startActivity(Intent(this@MainActivity, com.geoattendance.ui.FaceVerificationActivity::class.java))
-                        },
-                        onNavigateToEnrollment = {
-                            startActivity(Intent(this@MainActivity, EnhancedEnrollmentActivity::class.java))
-                        },
-                        onNavigateToSettings = {
-                            startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-                        },
-                        onLogout = {
-                            authViewModel.logout()
-                            startActivity(Intent(this@MainActivity, RoleBasedLoginActivity::class.java))
-                            finish()
-                        },
-                        onRefreshLocation = {
-                            requestLocationPermissions()
-                        },
-                        employeeViewModel = employeeViewModel
-                    )
+                    GeoAttendanceApp(userRole = userRole)
                 }
             }
         }
     }
     
-    private fun requestLocationPermissions() {
-        when {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED -> {
-                getCurrentLocation()
+    @Composable
+    fun GeoAttendanceApp(userRole: String) {
+        val navController = rememberNavController()
+        val context = LocalContext.current
+        
+        NavHost(navController = navController, startDestination = "dashboard") {
+            composable("dashboard") {
+                DashboardScreen(
+                    userRole = userRole, 
+                    navController = navController,
+                    onLogout = {
+                        // Navigate back to login screen
+                        val intent = android.content.Intent(context, com.geoattendance.ui.RoleBasedLoginActivity::class.java)
+                        intent.flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        context.startActivity(intent)
+                    }
+                )
             }
-            else -> {
-                locationPermissionLauncher.launch(
+            composable("employees") {
+                EmployeesManagementScreen(navController = navController)
+            }
+            composable("attendance") {
+                AttendanceTrackingScreen(navController = navController)
+            }
+            composable("reports") {
+                ReportsAnalyticsScreen(navController = navController)
+            }
+            composable("geofences") {
+                GeofenceManagementScreen(navController = navController)
+            }
+            composable("face_verification") {
+                FaceVerificationFlowScreen(navController = navController)
+            }
+            composable("face_analysis/{imagePath}") { backStackEntry ->
+                val imagePath = backStackEntry.arguments?.getString("imagePath")
+                FaceAnalysisScreen(
+                    navController = navController,
+                    imagePath = imagePath,
+                    authToken = "your_auth_token_here" // This should come from your auth system
+                )
+            }
+            composable("location_analysis") {
+                LocationAnalysisScreen(navController = navController)
+            }
+            composable("profile") {
+                ProfileSettingsScreen(navController = navController)
+            }
+        }
+    }
+    
+    @Composable
+    fun DashboardScreen(userRole: String, navController: NavHostController, onLogout: () -> Unit) {
+        val context = LocalContext.current
+        val authRepository = remember { AuthRepository(context) }
+        val currentUser by authRepository.currentUser.collectAsState()
+        
+        // Fetch current user data when screen loads
+        LaunchedEffect(Unit) {
+            authRepository.fetchCurrentUser()
+        }
+        
+        val gradientBackground = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF1976D2), // Blue
+                Color(0xFF42A5F5), // Light Blue
+                Color(0xFF90CAF9)  // Lighter Blue
+            )
+        )
+        
+        var currentLocation by remember { mutableStateOf<Location?>(null) }
+        var locationAddress by remember { mutableStateOf("Getting location...") }
+        var isLocationEnabled by remember { mutableStateOf(false) }
+        
+        // Location permission state
+        var hasLocationPermission by remember {
+            mutableStateOf(
+                ActivityCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+            )
+        }
+        
+        // Request location permission if not granted
+        LaunchedEffect(Unit) {
+            if (!hasLocationPermission) {
+                ActivityCompat.requestPermissions(
+                    context as MainActivity,
                     arrayOf(
                         Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
+                    ),
+                    1001
                 )
             }
         }
-    }
-    
-    private fun getCurrentLocation() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            locationStatus = "Location permission required"
-            return
-        }
         
-        locationStatus = "Getting location..."
-        
-        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
-            if (location != null) {
-                currentLocation = location
-                validateLocation(location)
-            } else {
-                // Request fresh location
-                val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10000)
-                    .setWaitForAccurateLocation(false)
-                    .setMinUpdateIntervalMillis(5000)
-                    .setMaxUpdateDelayMillis(15000)
-                    .build()
-                
-                val locationCallback = object : LocationCallback() {
-                    override fun onLocationResult(locationResult: LocationResult) {
-                        locationResult.lastLocation?.let { loc ->
-                            currentLocation = loc
-                            validateLocation(loc)
-                            fusedLocationClient.removeLocationUpdates(this)
-                        }
-                    }
+        // Start location tracking
+        LaunchedEffect(hasLocationPermission) {
+            if (hasLocationPermission) {
+                startLocationTracking { location ->
+                    currentLocation = location
+                    isLocationEnabled = true
+                    locationAddress = "Lat: ${location.latitude}, Lng: ${location.longitude}"
                 }
-                
-                fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, mainLooper)
-            }
-        }.addOnFailureListener { exception ->
-            Log.e("MainActivity", "Failed to get location", exception)
-            locationStatus = "Failed to get location"
-            isLocationValid = false
-        }
-    }
-    
-    private fun validateLocation(location: Location) {
-        lifecycleScope.launch {
-            try {
-                // For demo purposes, we'll simulate geofence validation
-                // In production, this would call the geofence service
-                val isAdministrator = userRole == "Administrator"
-                val isValid = locationHelper.validateGeofence(location.latitude, location.longitude, isAdministrator)
-                
-                isLocationValid = isValid
-                locationStatus = if (isAdministrator) {
-                    "Administrator access - location restrictions bypassed"
-                } else if (isValid) {
-                    "Location validated"
-                } else {
-                    "Location not valid for attendance"
-                }
-                
-                Log.d("MainActivity", "Location: ${location.latitude}, ${location.longitude}, Valid: $isValid, Admin: $isAdministrator")
-                
-            } catch (e: Exception) {
-                Log.e("MainActivity", "Location validation error", e)
-                locationStatus = "Unable to validate location"
-                isLocationValid = false
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun MainScreen(
-    authViewModel: AuthViewModel,
-    userRole: String,
-    locationStatus: String,
-    isLocationValid: Boolean,
-    onNavigateToLogin: () -> Unit,
-    onNavigateToAttendance: () -> Unit,
-    onNavigateToEnrollment: () -> Unit,
-    onNavigateToSettings: () -> Unit,
-    onLogout: () -> Unit,
-    onRefreshLocation: () -> Unit,
-    employeeViewModel: EmployeeViewModel
-) {
-    val authState by authViewModel.uiState.collectAsStateWithLifecycle()
-    val employeeState by employeeViewModel.uiState.collectAsStateWithLifecycle()
-    
-    // Load enrolled employees when the screen is first displayed (for administrators only)
-    LaunchedEffect(userRole) {
-        if (userRole == "Administrator") {
-            employeeViewModel.loadEnrolledEmployees()
-        }
-    }
-    
-    // For Administrator, location is always valid
-    val effectiveLocationValid = if (userRole == "Administrator") true else isLocationValid
-    val effectiveLocationStatus = if (userRole == "Administrator") "Administrator access - location restrictions bypassed" else locationStatus
-    
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        item {
-            // Top App Bar
-            TopAppBar(
-                title = { Text("Geo Attendance") },
-                actions = {
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                    IconButton(onClick = { /* Profile */ }) {
-                        Icon(Icons.Default.AccountCircle, contentDescription = "Profile")
-                    }
-                    IconButton(onClick = { /* Menu */ }) {
-                        Icon(Icons.Default.Menu, contentDescription = "Menu")
-                    }
-                    IconButton(onClick = onLogout) {
-                        Icon(Icons.Default.ExitToApp, contentDescription = "Logout")
-                    }
+        
+        // Update location every 2 seconds
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(2000) // 2 seconds
+                if (hasLocationPermission && isLocationEnabled) {
+                    // Location will be updated via the callback
                 }
-            )
+            }
+        }
+        
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(gradientBackground)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(32.dp))
             
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-        
-        item {
-            // Welcome Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (userRole == "Administrator") Color(0xFFE8F5E8) else Color(0xFFE3F2FD)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            if (userRole == "Administrator") Icons.Default.AdminPanelSettings else Icons.Default.Person,
-                            contentDescription = "User Role",
-                            tint = if (userRole == "Administrator") Color(0xFF2E7D32) else Color(0xFF1976D2),
-                            modifier = Modifier.padding(end = 8.dp)
-                        )
-                        Text(
-                            text = "Welcome, ${if (userRole == "Administrator") "System Administrator" else "Employee"}",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (userRole == "Administrator") Color(0xFF2E7D32) else Color(0xFF1976D2)
-                        )
-                    }
-                    
-                    Text(
-                        text = "ID: ${authState.currentUser?.employeeCode ?: ""}",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.LocationOn,
-                            contentDescription = "Location",
-                            tint = if (effectiveLocationValid) Color(0xFF4CAF50) else Color(0xFFF44336)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Location: $effectiveLocationStatus",
-                            fontSize = 14.sp,
-                            color = if (effectiveLocationValid) Color(0xFF4CAF50) else Color(0xFFF44336)
-                        )
-                        if (userRole != "Administrator") {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(onClick = onRefreshLocation) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Refresh Location")
-                            }
-                        }
-                    }
-                }
-            }
+            // Welcome Header
+            WelcomeHeader(userRole, currentUser)
             
             Spacer(modifier = Modifier.height(24.dp))
+            
+            // Real-time Location Card
+            LocationCard(
+                currentLocation = currentLocation,
+                locationAddress = locationAddress,
+                isLocationEnabled = isLocationEnabled,
+                hasPermission = hasLocationPermission
+            )
+            
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            // Dashboard Cards
+            DashboardCards(userRole)
+            
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            // Navigation Menu
+            NavigationMenu(userRole, navController)
+            
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            // Logout button removed from dashboard
+        }
+    }
+    
+    @Composable
+    fun LocationCard(
+        currentLocation: Location?,
+        locationAddress: String,
+        isLocationEnabled: Boolean,
+        hasPermission: Boolean
+    ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(
+                containerColor = Color.White.copy(alpha = 0.95f)
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                ) {
+                    Column(
+                modifier = Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = "Location",
+                        tint = if (isLocationEnabled) Color.Green else Color.Gray,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Real-time Location",
+                        style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                        color = Color.Black
+                    )
+                        }
+                        
+                        Spacer(modifier = Modifier.height(12.dp))
+                        
+                if (!hasPermission) {
+                                    Text(
+                        text = "Location permission required",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.Red,
+                        textAlign = TextAlign.Center
+                    )
+                } else if (!isLocationEnabled) {
+                                    Text(
+                        text = "Getting your location...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    currentLocation?.let { location ->
+                        // Location Data Display
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            LocationDataRow("Latitude", "%.6f".format(location.latitude))
+                            LocationDataRow("Longitude", "%.6f".format(location.longitude))
+                            LocationDataRow("Accuracy", "%.1f meters".format(location.accuracy))
+                            LocationDataRow("Speed", if (location.hasSpeed()) "%.1f m/s".format(location.speed) else "N/A")
+                            LocationDataRow("Altitude", if (location.hasAltitude()) "%.1f m".format(location.altitude) else "N/A")
+                            LocationDataRow("Address", locationAddress)
+                            }
+                            
+                            Spacer(modifier = Modifier.height(8.dp))
+                            
+                        // Status indicator
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(
+                                        color = Color.Green,
+                                        shape = MaterialTheme.shapes.small
+                                    )
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                text = "Location tracking active",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.Green
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    @Composable
+    fun LocationDataRow(label: String, value: String) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+                                Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = Color.Gray
+            )
+                            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                color = Color.Black
+            )
+        }
+    }
+    
+    @Composable
+    fun WelcomeHeader(userRole: String, currentUser: com.geoattendance.data.model.ApiUser?) {
+        val userName = currentUser?.let { user ->
+            "${user.firstName} ${user.lastName}"
+        } ?: userRole
+        
+        val userRoleDisplay = currentUser?.let { user ->
+            when (user.role) {
+                "system_administrator" -> "Admin"
+                "super_user" -> "Admin"
+                "manager" -> "Manager"
+                "general_user" -> "Employee"
+                else -> "Employee"
+            }
+        } ?: userRole
+        
+        Text(
+            text = "Welcome, $userName!",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+        
+        Text(
+            text = "Role: $userRoleDisplay",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center
+        )
+        
+        Text(
+            text = "Geo Attendance Dashboard",
+            style = MaterialTheme.typography.bodyLarge,
+            color = Color.White.copy(alpha = 0.9f),
+            textAlign = TextAlign.Center
+        )
+    }
+    
+    @Composable
+fun DashboardCards(userRole: String) {
+        
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            DashboardCard(
+                title = "Attendance",
+                value = "85%",
+                icon = Icons.Default.Schedule,
+                modifier = Modifier.weight(1f)
+            )
+            
+            DashboardCard(
+                title = "Present",
+                value = "12",
+                icon = Icons.Default.Person,
+                modifier = Modifier.weight(1f)
+            )
         }
         
-        item {
-            // Check-in Card
+                Spacer(modifier = Modifier.height(12.dp))
+        
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            DashboardCard(
+                title = "Late",
+                value = "2",
+                icon = Icons.Default.Warning,
+                modifier = Modifier.weight(1f)
+            )
+            
+            DashboardCard(
+                title = "Absent",
+                value = "1",
+                icon = Icons.Default.Cancel,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+    
+    @Composable
+    fun DashboardCard(
+        title: String,
+        value: String,
+        icon: androidx.compose.ui.graphics.vector.ImageVector,
+        modifier: Modifier = Modifier
+    ) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+            modifier = modifier,
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(
+                containerColor = Color.White.copy(alpha = 0.95f)
+            ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Ready to check in",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center
-                    )
-                    
-                    // Only show location warning for employees
-                    if (!effectiveLocationValid && userRole != "Administrator") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 8.dp)
                         ) {
                             Icon(
-                                Icons.Default.Warning,
-                                contentDescription = "Warning",
-                                tint = Color(0xFFF44336)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Location not valid for attendance",
-                                color = Color(0xFFF44336),
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-                    
-                    Button(
-                        onClick = onNavigateToAttendance,
-                        enabled = effectiveLocationValid,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (userRole == "Administrator") Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = Color(0xFF1976D2),
+                    modifier = Modifier.size(32.dp)
+                )
+                
+                Spacer(modifier = Modifier.height(8.dp))
+                
+                        Text(
+                    text = value,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black
+                )
+                        
+                        Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+            }
+        }
+    }
+    
+    @Composable
+    fun NavigationMenu(userRole: String, navController: NavHostController) {
+        val menuItems = if (userRole == "Admin") {
+            listOf(
+                NavigationItem("Employees", "employees", Icons.Default.People),
+                NavigationItem("Attendance", "attendance", Icons.Default.Schedule),
+                NavigationItem("Reports", "reports", Icons.Default.Assessment),
+                NavigationItem("Geofences", "geofences", Icons.Default.LocationOn),
+                NavigationItem("Location Analysis", "location_analysis", Icons.Default.Analytics),
+                NavigationItem("Profile", "profile", Icons.Default.Person)
+            )
+        } else {
+            listOf(
+                NavigationItem("Attendance", "attendance", Icons.Default.Schedule),
+                NavigationItem("Location Analysis", "location_analysis", Icons.Default.Analytics),
+                NavigationItem("Profile", "profile", Icons.Default.Person)
+            )
+        }
+        
+                        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            menuItems.chunked(2).forEach { rowItems ->
+                Row(
+                                modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rowItems.forEach { item ->
+                        NavigationCard(
+                            item = item,
+                            onClick = { navController.navigate(item.route) },
+                            modifier = Modifier.weight(1f)
                         )
-                    ) {
-                        Icon(Icons.Default.Login, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Check In", fontSize = 16.sp)
+                    }
+                    // Add empty space if odd number of items
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
-            
-            Spacer(modifier = Modifier.height(24.dp))
         }
-        
-        // Show enrollment section for administrators
-        if (userRole == "Administrator") {
-            item {
+    }
+    
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    fun NavigationCard(
+        item: NavigationItem,
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier
+    ) {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.height(100.dp),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(
+                containerColor = Color.White.copy(alpha = 0.95f)
+            ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF3E5F5))
+            onClick = onClick
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
                     ) {
-                        Text(
-                            text = "Employee Enrollment",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF7B1FA2)
+                        Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.title,
+                    tint = Color(0xFF1976D2),
+                            modifier = Modifier.size(32.dp)
                         )
-                        
-                        Spacer(modifier = Modifier.height(8.dp))
-                        
-                        Text(
-                            text = "Enroll new employees with face recognition",
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        
-                        Spacer(modifier = Modifier.height(16.dp))
-                        
-                        Button(
-                            onClick = onNavigateToEnrollment,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7B1FA2)),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(Icons.Default.PersonAdd, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Start Enrollment", fontSize = 16.sp)
-                        }
-                    }
-                }
                 
-                Spacer(modifier = Modifier.height(24.dp))
-            }
-        }
-        
-        item {
-            // Recent Attendance Section
+                        Spacer(modifier = Modifier.height(8.dp))
+                
             Text(
-                text = "Recent Attendance",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            
-            Spacer(modifier = Modifier.height(16.dp))
-            
-            // Placeholder for recent attendance list
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No recent attendance records",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = item.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.Black,
                         textAlign = TextAlign.Center
                     )
                 }
             }
-            
-            Spacer(modifier = Modifier.height(24.dp))
+    }
+    
+    @Composable
+    fun LogoutButton(onLogout: () -> Unit) {
+        Button(
+            onClick = onLogout,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Red.copy(alpha = 0.9f)
+            ),
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Icon(
+                imageVector = Icons.Default.Logout,
+                contentDescription = "Logout",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Logout",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+    
+    data class NavigationItem(
+        val title: String,
+        val route: String,
+        val icon: androidx.compose.ui.graphics.vector.ImageVector
+    )
+    
+    private fun startLocationTracking(onLocationUpdate: (Location) -> Unit) {
+        if (ActivityCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
         }
         
-        // Show enrolled employees table for administrators
-        if (userRole == "Administrator") {
-            item {
-                Text(
-                    text = "Enrolled Employees",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-            
-            // Show loading state or error if needed
-            if (employeeState.isLoading) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(100.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-            } else if (employeeState.error != null) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp)
-                        ) {
-                            Text(
-                                text = "Error loading employees",
-                                color = Color(0xFFD32F2F),
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = employeeState.error ?: "Unknown error",
-                                color = Color(0xFFD32F2F),
-                                fontSize = 14.sp
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = { employeeViewModel.refreshEmployees() },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
-                            ) {
-                                Text("Retry")
-                            }
-                        }
-                    }
-                }
-            } else if (employeeState.enrolledEmployees.isEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(100.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No enrolled employees found",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
+        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000)
+            .setWaitForAccurateLocation(false)
+            .setMinUpdateIntervalMillis(1000)
+            .setMaxUpdateDelayMillis(2000)
+            .build()
+        
+        locationCallback = object : LocationCallback() {
+            override fun onLocationResult(locationResult: LocationResult) {
+                locationResult.lastLocation?.let { location ->
+                    onLocationUpdate(location)
                 }
             }
-            
-            items(employeeState.enrolledEmployees) { employee ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Employee Avatar
-                            Card(
-                                modifier = Modifier.size(48.dp),
-                                shape = RoundedCornerShape(24.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFF2196F3))
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    Text(
-                                        text = "${employee.firstName.first()}${employee.lastName.first()}",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp
-                                    )
-                                }
-                            }
-                            
-                            Spacer(modifier = Modifier.width(16.dp))
-                            
-                            // Employee Details
-                            Column(
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "${employee.firstName} ${employee.lastName}",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = employee.email ?: "No email",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.Circle,
-                                        contentDescription = "Status",
-                                        tint = if (employee.status == "active") Color(0xFF4CAF50) else Color(0xFFF44336),
-                                        modifier = Modifier.size(8.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = employee.status.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() },
-                                        fontSize = 12.sp,
-                                        color = if (employee.status == "active") Color(0xFF4CAF50) else Color(0xFFF44336)
-                                    )
-                                }
-                            }
-                            
-                            // Action Button
-                            IconButton(onClick = { /* View details */ }) {
-                                Icon(
-                                    Icons.Default.MoreVert,
-                                    contentDescription = "More options"
-                                )
-                            }
-                        }
-                        
-                        Spacer(modifier = Modifier.height(12.dp))
-                        
-                        // Additional Employee Information
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F5F5))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp)
-                            ) {
-                                // Password (masked)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Password:",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "••••••••",
-                                        fontSize = 12.sp,
-                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                
-                                Spacer(modifier = Modifier.height(4.dp))
-                                
-                                // Face Embeddings Info
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Face Data:",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = if (employee.faceEmbeddings != null) {
-                                            "128-D embeddings (5 images)"
-                                        } else {
-                                            "No face data"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = if (employee.faceEmbeddings != null) Color(0xFF4CAF50) else Color(0xFFF44336)
-                                    )
-                                }
-                                
-                                // Face Embeddings Preview (first few values)
-                                if (employee.faceEmbeddings != null && employee.faceEmbeddings.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Embeddings: [0.123, -0.456, 0.789, ...]",
-                                        fontSize = 10.sp,
-                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                                
-                                Spacer(modifier = Modifier.height(4.dp))
-                                
-                                // Enrollment Date
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "Enrolled:",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = employee.createdAt.take(10), // Show date only
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        }
+        
+        fusedLocationClient.requestLocationUpdates(
+            locationRequest,
+            locationCallback,
+            Looper.getMainLooper()
+        )
+    }
+    
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::locationCallback.isInitialized) {
+            fusedLocationClient.removeLocationUpdates(locationCallback)
         }
     }
 }

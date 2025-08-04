@@ -41,34 +41,48 @@ data class Employee(
         get() = "$firstName $lastName"
 }
 
-data class LoginRequest(
-    val email: String,
-    val password: String
-)
-
-data class LoginResponse(
-    @SerializedName("accessToken")
-    val token: String,
-    @SerializedName("refreshToken")
-    val refreshToken: String,
-    val user: ApiUser
-)
-
-data class ApiUser(
+// API Response models for employees
+data class ApiEmployee(
     val id: String,
+    @SerializedName("employee_code")
+    val employee_code: String?,
+    @SerializedName("first_name")
+    val first_name: String,
+    @SerializedName("last_name")
+    val last_name: String,
     val email: String,
-    val role: String,
-    @SerializedName("firstName")
-    val firstName: String,
-    @SerializedName("lastName")
-    val lastName: String,
+    val phone: String?,
     val status: String,
-    @SerializedName("faceEnrolled")
-    val faceEnrolled: Boolean
+    val role: String,
+    @SerializedName("face_enrolled")
+    val face_enrolled: Boolean,
+    @SerializedName("face_embeddings")
+    val face_embeddings: String?,
+    @SerializedName("profile_picture_url")
+    val profile_picture_url: String?,
+    @SerializedName("manager_id")
+    val manager_id: String?,
+    @SerializedName("created_at")
+    val created_at: String,
+    @SerializedName("updated_at")
+    val updated_at: String
 )
 
-data class ApiResponse<T>(
-    val success: Boolean,
-    val data: T?,
-    val message: String?
+data class EmployeesResponse(
+    val employees: List<ApiEmployee>,
+    val pagination: Pagination
 )
+
+data class Pagination(
+    val page: Int,
+    val limit: Int,
+    val total: Int,
+    @SerializedName("totalPages")
+    val totalPages: Int,
+    @SerializedName("hasNext")
+    val hasNext: Boolean,
+    @SerializedName("hasPrev")
+    val hasPrev: Boolean
+)
+
+ 
